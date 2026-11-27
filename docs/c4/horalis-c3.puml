@@ -1,0 +1,65 @@
+@startuml horalis-c3
+!include <C4/C4_Component>
+
+title Horalis - C3 Componentes da aplicação Laravel (estado atual, HEAD)
+
+Person(equipe, "Equipe da clínica")
+Container_Ext(app_mobile, "App do paciente", "Mobile", "Cliente da API /api/v1.")
+Container(scheduler, "Scheduler", "Laravel schedule:work", "Dispara lembretes:enfileirar a cada 10 min.")
+Container(worker, "Worker de filas", "Laravel queue:work", "Executa os jobs da fila notificacoes.")
+
+ContainerDb(db, "Banco de dados", "PostgreSQL 16")
+ContainerDb(redis, "Redis", "Redis 7.2")
+ContainerDb(s3, "Armazenamento de anexos", "Amazon S3")
+System_Ext(whatsapp, "WhatsApp Cloud API (Meta)")
+System_Ext(twilio, "Twilio")
+
+Container_Boundary(app, "Aplicação Laravel (mesmo código no web, no worker e no scheduler)") {
+  Component(painel, "Painel web", "Controllers + views Blade (routes/web.php)", "Agenda, agendamentos, pacientes, profissionais, lista de espera e anexos.")
+  Component(api, "API v1 do paciente", "Controllers Api/V1 + AgendamentoResource (routes/api.php)", "Token, horários livres, criar, reagendar, listar e cancelar agendamentos.")
+  Component(auth, "Autenticação", "Guard de sessão web + Laravel Sanctum", "Login da equipe por sessão; token Bearer opaco por dispositivo para pacientes.")
+  Component(tenancy, "Tenancy", "IdentificarTenant, TenantContext, BelongsToTenant, TenantScope", "Define o tenant da requisição e aplica o escopo global por tenant_id.")
+  Component(agenda, "Disponibilidade", "App\\Agenda\\Disponibilidade", "Horários livres, conflitos, bloqueios e feriados.")
+  Component(modelos, "Modelos de domínio", "Eloquent (App\\Models)", "Tenant, User, Paciente, Profissional, Servico, Disponibilidade, Bloqueio, Agendamento, Anexo, ListaEspera.")
+  Component(cripto, "Criptografia de campos", "Cast encrypted + HashCpf (HMAC-SHA256)", "CPF e notas clínicas cifrados; hash para busca por CPF.")
+  Component(anexos, "Armazenamento de anexos", "ArmazenamentoAnexos (Flysystem S3)", "Upload e URL temporária de 10 minutos.")
+  Component(eventos, "Eventos de agendamento", "AgendamentoStatusAlterado + listeners", "Registra mudança de status e marca a lista de espera.")
+  Component(enfileirar, "Enfileirador de lembretes", "Comando lembretes:enfileirar", "Seleciona agendamentos das próximas 24 h no fuso da clínica e despacha um job por lembrete.")
+  Component(job, "Job de lembrete", "EnviarLembreteAgendamento (fila notificacoes)", "Monta a mensagem, chama o canal e grava lembrete_enviado_em.")
+  Component(canais, "Canais de lembrete", "CanalLembrete, FabricaDeCanais, CanalComFallback, WhatsAppCloud, SmsTwilio, LogCanal", "Tenta WhatsApp (com aceite) e cai para SMS.")
+  Component(relatorios, "Relatório de faltas", "Comando relatorios:faltas", "Taxa de faltas por profissional no mês.")
+}
+
+Rel(equipe, painel, "Usa", "HTTPS (via nginx)")
+Rel(app_mobile, api, "Chama", "HTTPS/JSON")
+
+Rel(painel, auth, "Exige sessão")
+Rel(api, auth, "Emite e valida token")
+Rel(painel, tenancy, "Middleware tenant")
+Rel(api, tenancy, "Middleware tenant (dono do token)")
+Rel(painel, agenda, "Consulta horários e conflitos")
+Rel(api, agenda, "Consulta horários e conflitos")
+Rel(painel, anexos, "Envia e abre anexos")
+Rel(painel, modelos, "Lê e grava")
+Rel(api, modelos, "Lê e grava")
+Rel(agenda, modelos, "Lê disponibilidades, bloqueios e agendamentos")
+Rel(modelos, tenancy, "Escopo global por tenant_id")
+Rel(modelos, cripto, "Cifra e decifra cpf e notas_clinicas")
+Rel(modelos, eventos, "Dispara ao mudar status")
+
+Rel(auth, redis, "Sessões", "Redis protocol")
+Rel(modelos, db, "Consultas", "SQL (pdo_pgsql)")
+Rel(anexos, s3, "put / temporaryUrl", "S3 API/HTTPS")
+
+Rel(scheduler, enfileirar, "Executa a cada 10 min")
+Rel(enfileirar, modelos, "Busca agendamentos por clínica")
+Rel(enfileirar, redis, "Despacha jobs e trava", "Redis protocol")
+Rel(worker, job, "Executa")
+Rel(job, modelos, "Carrega o agendamento")
+Rel(job, canais, "enviar(paciente, mensagem)")
+Rel(canais, whatsapp, "Template de lembrete", "HTTPS/JSON")
+Rel(canais, twilio, "SMS", "HTTPS")
+Rel(relatorios, db, "Agrega faltas", "SQL")
+
+SHOW_LEGEND()
+@enduml
